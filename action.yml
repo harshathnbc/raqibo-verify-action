@@ -1,0 +1,119 @@
+name: Raqibo verify
+description: >-
+  Check a website right after a deploy - it answers, redirects, certificate, security headers,
+  domain, email security - and fail the job when something is wrong. No account needed.
+author: Raqibo
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  site:
+    description: The website to check, as a hostname or an address (example.com, https://example.com/).
+    required: true
+  only:
+    description: "Run only these checks, comma-separated: answers, redirects, certificate, headers, domain, email."
+    required: false
+    default: ""
+  skip:
+    description: Leave these checks out, comma-separated. Not together with `only`.
+    required: false
+    default: ""
+  min-grade:
+    description: The lowest grade accepted for headers and email, A to F. The command's default is C.
+    required: false
+    default: ""
+  min-days:
+    description: Fail when the certificate or the domain expires sooner than this many days. Defaults are 14 and 30.
+    required: false
+    default: ""
+  max-age:
+    description: >-
+      Do not accept an answer the API has kept for longer than this many seconds (it keeps one for
+      up to ten minutes). An older answer counts as not checked.
+    required: false
+    default: ""
+  unchecked:
+    description: >-
+      What to do when a check could not be run (a rate limit, the API out of reach): `fail` the
+      step, or `warn` and let the job go on. A check that ran and failed always fails the step.
+    required: false
+    default: fail
+  version:
+    description: The version of the raqibo npm package to run.
+    required: false
+    default: "0.2.0"
+
+outputs:
+  result:
+    description: "`pass`, `fail` or `unchecked`."
+    value: ${{ steps.verify.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      # Every input arrives as an environment variable and is passed on as one quoted argument:
+      # nothing a workflow's author (or a pull request's title) wrote is ever read as shell.
+      env:
+        RAQIBO_SITE: ${{ inputs.site }}
+        RAQIBO_ONLY: ${{ inputs.only }}
+        RAQIBO_SKIP: ${{ inputs.skip }}
+        RAQIBO_MIN_GRADE: ${{ inputs.min-grade }}
+        RAQIBO_MIN_DAYS: ${{ inputs.min-days }}
+        RAQIBO_MAX_AGE: ${{ inputs.max-age }}
+        RAQIBO_UNCHECKED: ${{ inputs.unchecked }}
+        RAQIBO_VERSION: ${{ inputs.version }}
+      run: |
+        case "$RAQIBO_VERSION" in
+          ""|*[!0-9A-Za-z.-]*) echo "::error::version must be a version number, such as 0.2.0"; exit 2 ;;
+        esac
+        case "$RAQIBO_UNCHECKED" in
+          fail|warn) ;;
+          *) echo "::error::unchecked must be fail or warn"; exit 2 ;;
+        esac
+        args=(verify "$RAQIBO_SITE")
+        [ -n "$RAQIBO_ONLY" ] && args+=(--only "$RAQIBO_ONLY")
+        [ -n "$RAQIBO_SKIP" ] && args+=(--skip "$RAQIBO_SKIP")
+        [ -n "$RAQIBO_MIN_GRADE" ] && args+=(--min-grade "$RAQIBO_MIN_GRADE")
+        [ -n "$RAQIBO_MIN_DAYS" ] && args+=(--min-days "$RAQIBO_MIN_DAYS")
+        [ -n "$RAQIBO_MAX_AGE" ] && args+=(--max-age "$RAQIBO_MAX_AGE")
+
+        # Fetched first and on its own, so that npm failing is "could not check" (2) and can
+        # never be read as the site failing (1). No install scripts: the package has none.
+        home="$RUNNER_TEMP/raqibo-cli"
+        if ! npm install --silent --no-save --no-audit --no-fund --ignore-scripts \
+            --prefix "$home" "raqibo@$RAQIBO_VERSION"; then
+          echo "::error::Could not fetch raqibo@$RAQIBO_VERSION from npm, so nothing was checked."
+          echo "result=unchecked" >> "$GITHUB_OUTPUT"
+          [ "$RAQIBO_UNCHECKED" = "warn" ] && exit 0
+          exit 2
+        fi
+
+        report="$RUNNER_TEMP/raqibo-verify.txt"
+        set +e
+        node "$home/node_modules/raqibo/bin/raqibo.js" "${args[@]}" 2>&1 | tee "$report"
+        code=${PIPESTATUS[0]}
+        set -e
+
+        {
+          echo '### Raqibo verify'
+          echo
+          echo '```text'
+          cat "$report"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        case "$code" in
+          0) echo "result=pass" >> "$GITHUB_OUTPUT" ;;
+          1) echo "result=fail" >> "$GITHUB_OUTPUT"; exit 1 ;;
+          *)
+            echo "result=unchecked" >> "$GITHUB_OUTPUT"
+            if [ "$RAQIBO_UNCHECKED" = "warn" ]; then
+              echo "::warning::Raqibo could not run every check; see the step's output."
+            else
+              exit "$code"
+            fi
+            ;;
+        esac

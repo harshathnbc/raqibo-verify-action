@@ -1,0 +1,28 @@
+# The action run on a real runner against raqibo.com, on every push and once a week.
+name: Test
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: gate
+        uses: ./
+        with:
+          site: raqibo.com
+          # Hosted runners share addresses, so a check can be refused by the rate limit.
+          unchecked: warn
+      - name: The output is one of the three words
+        env:
+          RESULT: ${{ steps.gate.outputs.result }}
+        run: |
+          echo "result=$RESULT"
+          case "$RESULT" in pass|unchecked) ;; *) exit 1 ;; esac
