@@ -73,12 +73,14 @@ runs:
           fail|warn) ;;
           *) echo "::error::unchecked must be fail or warn"; exit 2 ;;
         esac
-        args=(verify "$RAQIBO_SITE")
+        args=(verify)
         [ -n "$RAQIBO_ONLY" ] && args+=(--only "$RAQIBO_ONLY")
         [ -n "$RAQIBO_SKIP" ] && args+=(--skip "$RAQIBO_SKIP")
         [ -n "$RAQIBO_MIN_GRADE" ] && args+=(--min-grade "$RAQIBO_MIN_GRADE")
         [ -n "$RAQIBO_MIN_DAYS" ] && args+=(--min-days "$RAQIBO_MIN_DAYS")
         [ -n "$RAQIBO_MAX_AGE" ] && args+=(--max-age "$RAQIBO_MAX_AGE")
+        # After "--", so a site written as "--help" is a site that fails, not a flag that passes.
+        args+=(-- "$RAQIBO_SITE")
 
         # Fetched first and on its own, so that npm failing is "could not check" (2) and can
         # never be read as the site failing (1). No install scripts: the package has none.
